@@ -1,0 +1,59 @@
+{
+  "title": "Mural restoration sample pair",
+  "description": "Synthetic mural photos with three baked fiducial markers. before.png is slot A (cleaning before); after.png is slot B (cleaning after) and is related to A by affine F (B->A).",
+  "affine_ba_nominal": [
+    1.06,
+    0.045,
+    150.0,
+    -0.035,
+    0.97,
+    70.0
+  ],
+  "affine_note": "F is the nominal warp used to render after.png; the landmark coordinates below are the exact integer pixels of the markers.",
+  "slots": {
+    "a": {
+      "file": "before.png",
+      "width": 960,
+      "height": 640,
+      "landmarks": [
+        {
+          "id": 1,
+          "x": 205,
+          "y": 165
+        },
+        {
+          "id": 2,
+          "x": 770,
+          "y": 150
+        },
+        {
+          "id": 3,
+          "x": 505,
+          "y": 485
+        }
+      ]
+    },
+    "b": {
+      "file": "after.png",
+      "width": 680,
+      "height": 540,
+      "landmarks": [
+        {
+          "id": 1,
+          "x": 48,
+          "y": 100
+        },
+        {
+          "id": 2,
+          "x": 581,
+          "y": 103
+        },
+        {
+          "id": 3,
+          "x": 316,
+          "y": 439
+        }
+      ]
+    }
+  }
+}

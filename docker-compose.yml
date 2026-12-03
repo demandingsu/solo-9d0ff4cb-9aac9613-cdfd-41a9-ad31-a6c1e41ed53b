@@ -1,0 +1,24 @@
+services:
+  mural-compare:
+    build: .
+    image: mural-compare:latest
+    container_name: mural-compare
+    ports:
+      # Host port can be overridden: HOST_PORT=8010 docker compose up --build
+      - "${HOST_PORT:-8000}:8000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      MURAL_DATA_DIR: "/data"
+    volumes:
+      - mural-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 8s
+      retries: 5
+
+volumes:
+  mural-data:

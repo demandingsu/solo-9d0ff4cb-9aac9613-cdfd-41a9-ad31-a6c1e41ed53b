@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>壁画清理前后对照 · 三对地标仿射配准</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%231c212b'/%3E%3Cpath d='M4 6h16v12H4z' fill='none' stroke='%235eb1ef' stroke-width='1.6'/%3E%3Cpath d='M4 12h16M12 6v12' stroke='%235eb1ef' stroke-width='1.6'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path d="M3 5h18v14H3z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 12h18M12 5v14" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="8.5" r="1.4" fill="currentColor"/><circle cx="16" cy="15.5" r="1.4" fill="currentColor"/></svg>
+      </span>
+      <div class="brand-text">
+        <h1>壁画修复 · 清理前后对照配准台</h1>
+        <p>打开两张 PNG → 在分界线两侧点三对相同地标 → 仿射配准 → 平移 / 缩放 / 拖线对照</p>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <input type="file" id="file-a" data-testid="upload-a" accept="image/png,.png" hidden />
+      <input type="file" id="file-b" data-testid="upload-b" accept="image/png,.png" hidden />
+      <button type="button" class="btn btn-primary" id="btn-open-a" data-testid="open-a">
+        <span class="btn-dot dot-a"></span>打开图1 · 清理前
+      </button>
+      <button type="button" class="btn btn-primary" id="btn-open-b" data-testid="open-b">
+        <span class="btn-dot dot-b"></span>打开图2 · 清理后
+      </button>
+      <button type="button" class="btn" id="btn-sample" data-testid="sample">载入示例壁画</button>
+    </div>
+  </header>
+
+  <div class="toolbar" role="toolbar" aria-label="视图与配准工具">
+    <div class="tool-group" role="group" aria-label="底图选择">
+      <span class="tool-label">底图（原始朝向）</span>
+      <div class="seg" id="base-seg">
+        <button type="button" class="seg-btn" id="base-a" data-testid="base-a" data-base="a" aria-pressed="true">图1 · 清理前</button>
+        <button type="button" class="seg-btn" id="base-b" data-testid="base-b" data-base="b" aria-pressed="false">图2 · 清理后</button>
+      </div>
+    </div>
+
+    <div class="tool-group" role="group" aria-label="地标点选目标">
+      <span class="tool-label">点选目标</span>
+      <div class="seg" id="target-seg">
+        <button type="button" class="seg-btn is-active" id="target-auto" data-testid="target-auto" data-target="auto" aria-pressed="true">按分界线侧</button>
+        <button type="button" class="seg-btn" id="target-a" data-testid="target-a" data-target="a" aria-pressed="false">强制图1</button>
+        <button type="button" class="seg-btn" id="target-b" data-testid="target-b" data-target="b" aria-pressed="false">强制图2</button>
+      </div>
+    </div>
+
+    <div class="tool-group" role="group" aria-label="视图">
+      <button type="button" class="icon-btn" id="zoom-out" data-testid="zoom-out" title="缩小" aria-label="缩小">−</button>
+      <span class="zoom-label" id="zoom-label" data-testid="zoom-label">100%</span>
+      <button type="button" class="icon-btn" id="zoom-in" data-testid="zoom-in" title="放大" aria-label="放大">+</button>
+      <button type="button" class="btn btn-ghost" id="btn-fit" data-testid="fit-view">适应窗口</button>
+    </div>
+
+    <div class="tool-group" role="group" aria-label="地标编辑">
+      <button type="button" class="btn btn-ghost" id="btn-undo" data-testid="undo">撤销上一点</button>
+      <button type="button" class="btn btn-warn" id="btn-clear" data-testid="clear-marks">清空重选地标</button>
+    </div>
+
+    <div class="tool-group divider-group" role="group" aria-label="分界线位置">
+      <span class="tool-label">分界线</span>
+      <input type="range" id="divider-range" data-testid="divider-range" min="0" max="1000" step="1" value="500" aria-label="分界线水平位置" />
+    </div>
+  </div>
+
+  <div class="status-bar" id="status-bar">
+    <div class="status-line" id="status-line" data-testid="status-line" role="status" aria-live="polite">
+      请先打开两张 PNG 图片。
+    </div>
+  </div>
+
+  <main class="workspace">
+    <section class="viewer" id="viewer" data-testid="viewer">
+      <canvas id="canvas" data-testid="canvas" aria-label="壁画对照画布：左键点击添加地标，拖拽平移，滚轮缩放"></canvas>
+
+      <div class="empty-card" id="empty-a" data-testid="empty-a" style="left:25%">
+        <div class="empty-title">图1 · 清理前</div>
+        <div class="empty-hint">尚未打开 PNG<br />点击此处选择文件</div>
+        <button type="button" class="btn btn-primary btn-sm" id="empty-open-a">选择图1</button>
+      </div>
+      <div class="empty-card" id="empty-b" data-testid="empty-b" style="left:75%">
+        <div class="empty-title">图2 · 清理后</div>
+        <div class="empty-hint">尚未打开 PNG<br />点击此处选择文件</div>
+        <button type="button" class="btn btn-primary btn-sm" id="empty-open-b">选择图2</button>
+      </div>
+
+      <div id="divider" data-testid="divider">
+        <div id="divider-hit" data-testid="divider-handle" title="拖动分界线">
+          <div class="divider-line"></div>
+          <div class="divider-grip" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16"><path d="M9 6l-5 6 5 6M15 6l5 6-5 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="canvas-hint" id="canvas-hint">
+        单击添加地标 · 拖拽平移 · 滚轮缩放 · 拖动中间分界线
+      </div>
+    </section>
+
+    <aside class="sidepanel" aria-label="配准面板">
+      <section class="panel-block">
+        <h2>操作步骤</h2>
+        <ol class="steps">
+          <li>分别打开 <b>图1（清理前）</b> 与 <b>图2（清理后）</b> 两张 PNG。</li>
+          <li>在分界线<b>左侧</b>点图1上的地标、<b>右侧</b>点图2上的同一地标，交替完成 3 对（编号 1–3）。</li>
+          <li>三对齐全后自动求解可逆仿射并对齐；可平移、缩放、拖动分界线细查。</li>
+          <li>用「底图」切换以任一张图的原始朝向为坐标底图；切换会保持分界中点对应的墙点与前两地标屏距。</li>
+          <li>重选地标不改变底图视野；新地标退化（共线等）时自动保留上一组有效配准。</li>
+        </ol>
+      </section>
+
+      <section class="panel-block">
+        <h2>地标对 <span class="count" id="pair-count">0 / 3</span></h2>
+        <ul class="pair-list" id="pair-list" data-testid="pair-list"></ul>
+      </section>
+
+      <section class="panel-block">
+        <h2>配准状态</h2>
+        <div class="reg-status" id="reg-status" data-testid="reg-status" data-state="idle">
+          <span class="reg-dot"></span><span id="reg-message" data-testid="reg-message">尚未配准</span>
+        </div>
+        <pre class="matrix-readout" id="matrix-readout" data-testid="matrix-readout">F (图2 → 图1)：—</pre>
+        <div class="invariant-readout" id="invariant-readout" data-testid="invariant-readout">
+          换底图校验：切换后在此显示分界中点墙点误差与前两地标屏距误差。
+        </div>
+      </section>
+
+      <section class="panel-block panel-help">
+        <h2>快捷操作</h2>
+        <p>滚轮 / ＋－：以光标为中心缩放；画布空白处拖拽：平移；拖动分界线握柄或下方滑杆：移动分界线。</p>
+        <p>触摸：单指拖动平移、点按加地标；双指捏合缩放。</p>
+      </section>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast" data-testid="toast" role="alert" hidden></div>
+
+  <script src="/static/js/affine.js"></script>
+  <script src="/static/js/view.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

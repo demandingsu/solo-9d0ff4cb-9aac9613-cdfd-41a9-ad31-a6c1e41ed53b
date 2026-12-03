@@ -1,0 +1,22 @@
+# VCS / metadata
+.git
+.gitignore
+
+# Python caches and virtualenvs
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Local runtime data (uploads are stored in the compose volume)
+data/
+
+# Test artifacts and local tooling caches
+tests/shots/
+node_modules/
+
+# OS / editor files
+.DS_Store
+*.swp
