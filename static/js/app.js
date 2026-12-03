@@ -33,8 +33,21 @@
     affineBA: null,               // [6] F: B pixels -> A pixels (applied)
     effectivePairs: null,         // pairs that produced affineBA
     reg: { phase: 'idle', message: '尚未配准：请在两图上点齐三对地标', fallback: false },
-    invariant: null
+    invariant: null,
+    loading: { a: false, b: false } // true while a selection for that side is in flight
   };
+
+  /*
+   * Per-side monotonic selection tokens. Every new selection on a side
+   * (manual file or a sample batch) takes a new token; only the holder of the
+   * latest token may commit its decoded image. Stale results are discarded
+   * silently — no state swap, no toast, no status line. The two sides use
+   * independent tokens and never block each other.
+   */
+  var loadSeq = { a: 0, b: 0 };
+  // Sample-batch generations: a sample is applied atomically only when BOTH
+  // images have decoded and no newer selection (sample or manual) intervened.
+  var sampleGen = 0;
 
   /* ---------------- DOM ---------------- */
 
@@ -98,7 +111,7 @@
     return n.toFixed(digits === undefined ? 1 : digits);
   }
 
-  /* ---------------- Image loading ---------------- */
+  /* ---------------- Image loading (stale-safe, per side) ---------------- */
 
   function loadImageElement(url) {
     return new Promise(function (resolve, reject) {
@@ -118,41 +131,93 @@
     updateZoomLabel();
   }
 
-  function ensureBaseAvailable() {
-    // If the current base has no image yet, fall back to whichever slot is
-    // available and fit it (pre-registration initial framing).
-    if (state.images[state.base]) return;
-    if (state.images.a) { state.base = 'a'; fitCurrentBase(); updateBaseButtons(); }
-    else if (state.images.b) { state.base = 'b'; fitCurrentBase(); updateBaseButtons(); }
+  function resetRegistrationForImageChange() {
+    // The old affine was solved against the previous photo pair; any photo
+    // replacement invalidates it together with the base-switch error readout.
+    state.affineBA = null;
+    state.effectivePairs = null;
+    state.invariant = null;
+    state.reg = {
+      phase: 'idle',
+      message: '照片已更换，旧配准已失效：请在两图上重新点齐三对地标。',
+      fallback: false
+    };
+    invariantReadout.innerHTML =
+      '换底图校验：照片更换后旧配准与误差读数已失效；重新配准并切换底图后在此显示。';
+    updateRegStatus();
   }
 
-  async function loadImageIntoSlot(slot, url, meta) {
-    var img = await loadImageElement(url);
+  /*
+   * Commit one fully decoded photo into its slot. Returns false (and changes
+   * nothing) when `token` is no longer the latest selection for that side.
+   * Rules implemented here:
+   *   - only the newest selection per side may commit; stale results are
+   *     discarded without any state change or user prompt;
+   *   - the replaced side's landmarks and its undo records are cleared, the
+   *     other side's landmarks are preserved;
+   *   - any replacement invalidates the registration / invariant readout;
+   *   - replacing the non-base photo keeps the current field of view;
+   *     replacing the current base photo re-fits the window;
+   *   - the first usable photo becomes the base and is fitted to the window.
+   */
+  function commitSlotImage(slot, token, img, meta) {
+    if (token !== loadSeq[slot]) return false;
+
+    var hadBaseImage = !!state.images[state.base];
+    var replacingCurrentBase = slot === state.base;
+    var oldRec = state.images[slot];
     var rec = {
       slot: slot,
-      name: (meta && meta.name) || url.split('/').pop(),
-      url: url,
+      name: (meta && meta.name) || (meta && meta.url ? meta.url.split('/').pop() : 'image.png'),
+      url: meta.url,
       img: img,
       width: (meta && meta.width) || img.naturalWidth,
       height: (meta && meta.height) || img.naturalHeight,
       serverId: (meta && meta.serverId) || null
     };
+
     state.images[slot] = rec;
+    if (oldRec && oldRec.url && oldRec.url.indexOf('blob:') === 0 && oldRec.url !== rec.url) {
+      try { URL.revokeObjectURL(oldRec.url); } catch (e) { /* noop */ }
+    }
+
+    // Drop this side's landmarks and their undo entries; keep the other side.
+    if (slot === 'a') state.marksA = [];
+    else state.marksB = [];
+    state.clickLog = state.clickLog.filter(function (s) { return s !== slot; });
+
+    resetRegistrationForImageChange();
+
     if (slot === 'a') emptyA.classList.add('is-hidden');
     if (slot === 'b') emptyB.classList.add('is-hidden');
-    ensureBaseAvailable();
-    if (!state.viewInitialized && state.images[state.base]) fitCurrentBase();
+
+    if (!hadBaseImage) {
+      state.base = slot;
+      fitCurrentBase();
+    } else if (replacingCurrentBase) {
+      fitCurrentBase();
+    }
+    // else: non-base photo replaced — keep the current view exactly.
+
     updateBaseButtons();
     renderPairList();
     requestRender();
-    return rec;
+    return true;
   }
 
   async function handleFile(slot, file) {
     if (!file) return;
     var isPng = file.type === 'image/png' || /\.png$/i.test(file.name);
     if (!isPng) { toast('仅支持 PNG 格式图片', true); setStatus('打开失败：仅支持 PNG。', 'error'); return; }
+
+    // Newest selection on this side wins; any in-flight selection becomes stale.
+    var token = ++loadSeq[slot];
+    state.loading[slot] = true;
+    // No controls are disabled while loading — the current comparison,
+    // landmark edits and selections on the other side stay fully operable.
     setStatus('正在打开 ' + file.name + ' …');
+
+    var localUrl = null;
     try {
       var fd = new FormData();
       fd.append('image', file, file.name);
@@ -161,44 +226,103 @@
       if (!resp.ok || !data || !data.ok) {
         throw new Error((data && data.error) || ('服务器返回 ' + resp.status));
       }
-      await loadImageIntoSlot(slot, data.url, {
+      var img = await loadImageElement(data.url);
+      if (token !== loadSeq[slot]) return; // superseded: result and prompts void
+      var applied = commitSlotImage(slot, token, img, {
         name: data.name || file.name,
+        url: data.url,
         serverId: data.id,
         width: data.width,
         height: data.height
       });
-      setStatus(SLOT_NAME[slot] + '已打开（' + data.width + '×' + data.height + '）。请在两侧点选地标。', 'ok');
-      toast(SLOT_NAME[slot] + '已载入');
+      if (applied) {
+        setStatus(SLOT_NAME[slot] + '已打开（' + data.width + '×' + data.height + '）。旧配准已失效，请重新点选地标。', 'ok');
+        toast(SLOT_NAME[slot] + '新照片已载入');
+      }
     } catch (err) {
       // Offline / server issue: still render via a local object URL.
       try {
-        var localUrl = URL.createObjectURL(file);
-        await loadImageIntoSlot(slot, localUrl, { name: file.name });
-        setStatus(SLOT_NAME[slot] + '已通过本地方式打开（上传接口不可用，不影响配准）。', 'ok');
+        localUrl = URL.createObjectURL(file);
+        var localImg = await loadImageElement(localUrl);
+        if (token !== loadSeq[slot]) {
+          try { URL.revokeObjectURL(localUrl); } catch (e2) { /* noop */ }
+          return;
+        }
+        var appliedLocal = commitSlotImage(slot, token, localImg, { name: file.name, url: localUrl });
+        if (appliedLocal) {
+          setStatus(SLOT_NAME[slot] + '已通过本地方式打开（上传接口不可用，不影响配准）。旧配准已失效，请重新点选地标。', 'ok');
+        }
       } catch (err2) {
-        setStatus('图片打开失败：' + (err2.message || err2), 'error');
-        toast('图片打开失败', true);
+        if (token !== loadSeq[slot]) return; // stale failure must not prompt
+        setStatus('图片打开失败：' + (err2.message || err2) + '；现有照片与操作成果保持不变。', 'error');
+        toast('图片打开失败，现有照片未改动', true);
       }
+    } finally {
+      if (token === loadSeq[slot]) state.loading[slot] = false;
     }
   }
 
   async function loadSample() {
+    // One generation per sample click; per-side tokens also invalidate any
+    // manual selection that was in flight on either side.
+    var gen = ++sampleGen;
+    var tokenA = ++loadSeq.a;
+    var tokenB = ++loadSeq.b;
+    state.loading.a = true;
+    state.loading.b = true;
     setStatus('正在载入示例壁画…');
+
     try {
       var resp = await fetch('/api/samples');
       var data = await resp.json();
-      if (!data || !data.ok || !data.images || !data.images.length) {
+      if (!data || !data.ok || !data.images || data.images.length < 2) {
         throw new Error('示例资源缺失');
       }
-      for (var i = 0; i < data.images.length; i++) {
-        var im = data.images[i];
-        await loadImageIntoSlot(im.slot, im.url, { name: im.name, width: im.width, height: im.height });
+      var bySlot = {};
+      data.images.forEach(function (im) { bySlot[im.slot] = im; });
+      if (!bySlot.a || !bySlot.b) throw new Error('示例资源缺失');
+
+      // Both sides decode independently (neither blocks the other); the batch
+      // only proceeds once BOTH are ready.
+      var decoded = await Promise.all(['a', 'b'].map(function (slot) {
+        return loadImageElement(bySlot[slot].url).then(function (img) {
+          return { slot: slot, img: img, im: bySlot[slot] };
+        });
+      }));
+
+      // A newer sample click or any manual pick voids this whole batch.
+      if (gen !== sampleGen || tokenA !== loadSeq.a || tokenB !== loadSeq.b) return;
+
+      var startedEmpty = !state.images.a && !state.images.b;
+      decoded.forEach(function (r) {
+        commitSlotImage(r.slot, r.slot === 'a' ? tokenA : tokenB, r.img, {
+          name: r.im.name,
+          url: r.im.url,
+          width: r.im.width,
+          height: r.im.height
+        });
+      });
+      if (startedEmpty) {
+        // Initial framing for a fresh workspace: 图1 as base, fitted once.
+        state.base = 'a';
+        fitCurrentBase();
+        updateBaseButtons();
       }
-      setStatus('示例已载入：按编号在两图上点击三对相同地标（也可用「强制图1/图2」精确点选）。', 'ok');
-      toast('示例壁画已载入');
+      setStatus('示例已载入：旧配准已失效，请按编号在两图上重新点击三对相同地标。', 'ok');
+      toast('示例壁画已载入（两张同时替换）');
     } catch (err) {
-      setStatus('示例载入失败：' + err.message, 'error');
-      toast('示例载入失败', true);
+      if (gen !== sampleGen) return; // superseded batch: no prompts, no changes
+      // This batch still owns the loading flags; clear them before voiding
+      // the in-flight side tokens so late decodes can never partially land.
+      state.loading.a = false;
+      state.loading.b = false;
+      if (tokenA === loadSeq.a) loadSeq.a++;
+      if (tokenB === loadSeq.b) loadSeq.b++;
+      setStatus('示例载入失败：' + err.message + '；本次示例不生效，现有照片与操作成果保持不变。', 'error');
+      toast('示例载入失败，现有照片未改动', true);
+    } finally {
+      if (tokenA === loadSeq.a) state.loading.a = false;
+      if (tokenB === loadSeq.b) state.loading.b = false;
     }
   }
 
@@ -808,6 +932,10 @@
   // Deterministic hooks for automated verification / assistive tooling.
   window.__MURAL__ = {
     state: state,
+    // Monotonic per-side selection tokens + sample generations; tests use
+    // these to drive and verify the "last selection wins" race rules.
+    loadSeq: loadSeq,
+    sampleGen: function () { return sampleGen; },
     api: {
       loadSample: loadSample,
       handleFile: handleFile,
